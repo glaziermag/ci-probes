@@ -1,0 +1,19 @@
+name: strictdoc reproduction command
+on:
+  push:
+    branches: [sd-cmd]
+permissions:
+  contents: read
+jobs:
+  cmd:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Exact command from the PR text
+        run: |
+          set +e
+          docker run --rm ubuntu:22.04 bash -c '
+          apt-get update -qq && apt-get install -y -qq curl unzip ca-certificates > /dev/null 2>&1
+          curl -sLO https://github.com/strictdoc-project/strictdoc/releases/download/0.32.3/strictdoc-0.32.3-linux-x86_64.zip
+          unzip -q strictdoc-0.32.3-linux-x86_64.zip
+          ./strictdoc/strictdoc --version'
+          echo "exit=$?"
