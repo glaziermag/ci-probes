@@ -35,12 +35,13 @@ jobs:
           invoke release-pyinstaller --output-dir build/pyinstaller_dist
       - name: Highest glibc symbol version per bundled file
         run: |
-          lsb_release -ds; ldd --version | head -1
+          set +e +o pipefail
+          lsb_release -ds; getconf GNU_LIBC_VERSION
           mkdir -p build/inspect && unzip -q build/pyinstaller_dist/strictdoc-*.zip -d build/inspect
           cd build/inspect/strictdoc
           find . -type f \( -name '*.so*' -o -name strictdoc \) -print0 | while IFS= read -r -d '' f; do
             v=$(objdump -T "$f" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1)
-            [ -n "$v" ] && echo "$v $f"
+            if [ -n "$v" ]; then echo "$v $f"; fi
           done | sort -V | tail -14
           echo "--- ISA notes"
           for f in _internal/libpython3.10.so.1.0 _internal/libtcl8.6.so _internal/libtk8.6.so _internal/libssl.so.3 _internal/libtinfo.so.6; do
@@ -79,7 +80,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq >/dev/null 2>&1
           apt-get install -y -qq xvfb xauth git libx11-6 libxft2 libxss1 libfontconfig1 >/dev/null 2>&1
-          ldd --version | head -1
+          getconf GNU_LIBC_VERSION
           cd /tmp
           echo "::: strictdoc --version"; /work/strictdoc/strictdoc --version; echo "exit=$?"
           mkdir -p doc && printf '[DOCUMENT]\nTITLE: Probe\n\n[REQUIREMENT]\nUID: R-1\nTITLE: T\nSTATEMENT: The probe shall work.\n' > doc/probe.sdoc
