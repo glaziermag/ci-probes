@@ -1,0 +1,89 @@
+name: strictdoc PyInstaller glibc probe
+on:
+  push:
+    branches: [sd-glibc]
+permissions:
+  contents: read
+env:
+  SD_SHA: 877efcbb843b30a4ec5772505741c677762e9c3b
+jobs:
+  build:
+    name: build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: strictdoc-project/strictdoc
+          ref: ${{ env.SD_SHA }}
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+      - name: Install minimal Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.bootstrap.txt
+      - name: Build using PyInstaller
+        run: |
+          invoke release-pyinstaller --output-dir build/pyinstaller_dist
+      - name: Highest glibc symbol version per bundled file
+        run: |
+          lsb_release -ds; ldd --version | head -1
+          mkdir -p build/inspect && unzip -q build/pyinstaller_dist/strictdoc-*.zip -d build/inspect
+          cd build/inspect/strictdoc
+          find . -type f \( -name '*.so*' -o -name strictdoc \) -print0 | while IFS= read -r -d '' f; do
+            v=$(objdump -T "$f" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1)
+            [ -n "$v" ] && echo "$v $f"
+          done | sort -V | tail -14
+          echo "--- ISA notes"
+          for f in _internal/libpython3.10.so.1.0 _internal/libtcl8.6.so _internal/libtk8.6.so _internal/libssl.so.3 _internal/libtinfo.so.6; do
+            echo "$f: $(readelf -n "$f" 2>/dev/null | grep -i 'ISA needed' | tr -s ' ')"
+          done
+      - name: Upload zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: zip-${{ matrix.os }}
+          path: build/pyinstaller_dist/strictdoc-*.zip
+      - name: Test the PyInstaller-based StrictDoc from the zip
+        run: |
+          unzip -q build/pyinstaller_dist/strictdoc-*.zip -d build/pyinstaller_unzipped
+          root="$(pwd -W 2>/dev/null || pwd)"
+          invoke test-integration --strictdoc "$root/build/pyinstaller_unzipped/strictdoc/strictdoc"
+
+  run-zip:
+    name: zip from ${{ matrix.build }} in ${{ matrix.image }}
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [ubuntu-latest, ubuntu-22.04]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: zip-${{ matrix.build }}
+          path: dl
+      - name: Run the zip
+        run: |
+          mkdir -p work && unzip -q dl/strictdoc-*.zip -d work
+          cat > work/probe.sh <<'EOS'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq >/dev/null 2>&1
+          apt-get install -y -qq xvfb xauth git libx11-6 libxft2 libxss1 libfontconfig1 >/dev/null 2>&1
+          ldd --version | head -1
+          cd /tmp
+          echo "::: strictdoc --version"; /work/strictdoc/strictdoc --version; echo "exit=$?"
+          mkdir -p doc && printf '[DOCUMENT]\nTITLE: Probe\n\n[REQUIREMENT]\nUID: R-1\nTITLE: T\nSTATEMENT: The probe shall work.\n' > doc/probe.sdoc
+          echo "::: strictdoc export"; /work/strictdoc/strictdoc export doc --output-dir out > export.log 2>&1; echo "exit=$?"; tail -2 export.log
+          echo "::: strictdoc launcher (xvfb, stopped after 25 s)"; timeout 25 xvfb-run -a /work/strictdoc/strictdoc launcher; echo "exit=$?  (124 = still running when stopped)"
+          EOS
+          docker run --rm -v "$PWD/work:/work" "${{ matrix.image }}" bash /work/probe.sh
