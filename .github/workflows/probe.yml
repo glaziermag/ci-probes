@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SD_SHA: 877efcbb843b30a4ec5772505741c677762e9c3b
+  SD_SHA: 843120ad9073beda79d961431ba8f714b7593877
 jobs:
   build:
     name: build on ${{ matrix.os }}
@@ -17,11 +17,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: strictdoc
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: strictdoc-project/strictdoc
+          repository: glaziermag/strictdoc
           ref: ${{ env.SD_SHA }}
+          path: strictdoc
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -51,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: zip-${{ matrix.os }}
-          path: build/pyinstaller_dist/strictdoc-*.zip
+          path: strictdoc/build/pyinstaller_dist/strictdoc-*.zip
       - name: Test the PyInstaller-based StrictDoc from the zip
         run: |
           unzip -q build/pyinstaller_dist/strictdoc-*.zip -d build/pyinstaller_unzipped
@@ -66,10 +68,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [ubuntu-latest, ubuntu-22.04]
+        build: [ubuntu-latest, ubuntu-22.04, published-0.32.3]
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
     steps:
+      - name: Download the published zip
+        if: matrix.build == 'published-0.32.3'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download 0.32.3 -R strictdoc-project/strictdoc -p 'strictdoc-0.32.3-linux-x86_64.zip' -D dl
       - uses: actions/download-artifact@v8
+        if: matrix.build != 'published-0.32.3'
         with:
           name: zip-${{ matrix.build }}
           path: dl
