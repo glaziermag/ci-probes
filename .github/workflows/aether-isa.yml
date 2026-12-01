@@ -1,87 +1,134 @@
-name: aether-isa
+name: aether-pr-branch
 on:
   push:
     branches: [aether-isa]
 permissions:
   contents: read
 jobs:
-  build:
+  build-linux:
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04]
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout aether v4.33.0
+      - name: Checkout code
         uses: actions/checkout@v6
         with:
-          repository: omacom/aether
-          ref: v4.33.0
-      - uses: actions/setup-go@v6
+          repository: glaziermag/aether
+          ref: build-amd64-on-ubuntu-24.04
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
         with:
           go-version: '1.25'
-      - uses: actions/setup-node@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
-      - name: Update version
-        run: cd frontend && npm version 4.33.0 --no-git-tag-version
-      - name: Build
-        run: wails build -tags webkit2_41 -ldflags "-X aether/cli.Version=4.33.0"
-      - name: Report
+
+      - name: Update version from tag
         run: |
-          . /etc/os-release; echo "OS=$PRETTY_NAME"
-          gcc --version | head -1
-          gcc -Q --help=target | grep -E '^ +-march=' | head -1
-          echo "ISA: $(readelf -n build/bin/aether | grep -i 'x86 ISA needed')"
-          echo "MAXGLIBC: $(objdump -T build/bin/aether | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
-          mkdir -p out && cp build/bin/aether out/aether-${{ matrix.os }}
-      - uses: actions/upload-artifact@v7
+          VERSION=4.33.0
+          cd frontend && npm version "$VERSION" --no-git-tag-version
+
+      - name: Build
+        run: |
+          VERSION=4.33.0
+          wails build -tags webkit2_41 -ldflags "-X aether/cli.Version=$VERSION"
+
+      - name: Prepare release artifact
+        run: |
+          mv build/bin/aether build/bin/aether-linux-${{ matrix.arch }}
+          chmod +x build/bin/aether-linux-${{ matrix.arch }}
+
+      - name: Build .deb package
+        env:
+          VERSION: v4.33.0
+          ARCH: ${{ matrix.arch }}
+        run: |
+          PKG_VERSION="${VERSION#v}"
+          PKG_DIR="aether_${PKG_VERSION}_${ARCH}"
+
+          mkdir -p "${PKG_DIR}/DEBIAN"
+          mkdir -p "${PKG_DIR}/usr/bin"
+          mkdir -p "${PKG_DIR}/usr/share/applications"
+          mkdir -p "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps"
+          mkdir -p "${PKG_DIR}/usr/share/pixmaps"
+
+          cp "build/bin/aether-linux-${ARCH}" "${PKG_DIR}/usr/bin/aether"
+          chmod 755 "${PKG_DIR}/usr/bin/aether"
+          cp build/linux/aether.desktop "${PKG_DIR}/usr/share/applications/"
+          cp li.oever.aether.url-handler.desktop "${PKG_DIR}/usr/share/applications/"
+          cp icon.png "${PKG_DIR}/usr/share/pixmaps/aether.png"
+          cp assets/aether-icon-512.png "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps/aether.png"
+          install -Dm755 contrib/quickshell/install.sh "${PKG_DIR}/usr/bin/aether-install-omarchy-plugins"
+          install -Dm644 contrib/quickshell/wallpapers/manifest.json "${PKG_DIR}/usr/share/aether/omarchy-plugins/wallpapers/manifest.json"
+          install -Dm644 contrib/quickshell/wallpapers/shell.qml "${PKG_DIR}/usr/share/aether/omarchy-plugins/wallpapers/shell.qml"
+          install -Dm644 contrib/quickshell/wallpapers/WallpaperSlider.qml "${PKG_DIR}/usr/share/aether/omarchy-plugins/wallpapers/WallpaperSlider.qml"
+          install -Dm644 contrib/quickshell/blueprints/manifest.json "${PKG_DIR}/usr/share/aether/omarchy-plugins/blueprints/manifest.json"
+          install -Dm644 contrib/quickshell/blueprints/shell.qml "${PKG_DIR}/usr/share/aether/omarchy-plugins/blueprints/shell.qml"
+          install -Dm644 contrib/quickshell/blueprints/Blueprints.qml "${PKG_DIR}/usr/share/aether/omarchy-plugins/blueprints/Blueprints.qml"
+
+          cat > "${PKG_DIR}/DEBIAN/control" <<'CTRL'
+          Package: aether
+          Version: PKGVER
+          Architecture: PKGARCH
+          Maintainer: Bjarne Øverli <bjarne.oeverli@gmail.com>
+          Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+          Description: Desktop theming application
+           Extract colors from wallpapers and apply cohesive themes across your
+           desktop.
+          Homepage: https://github.com/omacom/aether
+          CTRL
+          sed -i 's/^          //' "${PKG_DIR}/DEBIAN/control"
+          sed -i "s/PKGVER/${PKG_VERSION}/" "${PKG_DIR}/DEBIAN/control"
+          sed -i "s/PKGARCH/${ARCH}/" "${PKG_DIR}/DEBIAN/control"
+
+          dpkg-deb --build "${PKG_DIR}"
+          mv "${PKG_DIR}.deb" "build/bin/"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: bin-${{ matrix.os }}
-          path: out/*
-  run:
-    needs: build
-    if: always()
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2]
+          name: aether-linux-${{ matrix.arch }}
+          path: |
+            build/bin/aether-linux-${{ matrix.arch }}
+            build/bin/aether_*.deb
+  start:
+    needs: build-linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
         with:
-          path: bins
-          merge-multiple: true
-      - name: Published binaries
-        run: |
-          for v in 4.32.0 4.33.0; do
-            curl -sSfL -o bins/published-$v https://github.com/omacom/aether/releases/download/v$v/aether-linux-amd64
-            curl -sSfL -o deb-$v.deb https://github.com/omacom/aether/releases/download/v$v/aether_${v}_amd64.deb
-            dpkg-deb -x deb-$v.deb deb-$v
-            cp deb-$v/usr/bin/aether bins/deb-$v
-          done
-          chmod +x bins/*; sha256sum bins/*
+          path: art
       - name: Runtime
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libwebkit2gtk-4.1-0 libgtk-3-0t64 qemu-user
-          qemu-x86_64 --version | head -1
-      - name: Start each binary natively and on emulated CPUs
+      - name: Start on emulated CPUs
         run: |
           set +e
-          for b in bins/*; do
+          find art -type f | xargs ls -l
+          dpkg-deb -x art/aether-linux-amd64/aether_4.33.0_amd64.deb debx
+          curl -sSfL -o pub-4.33.0 https://github.com/omacom/aether/releases/download/v4.33.0/aether-linux-amd64
+          cp art/aether-linux-amd64/aether-linux-amd64 pr-amd64; cp debx/usr/bin/aether pr-amd64-deb; chmod +x pub-4.33.0 pr-amd64 pr-amd64-deb
+          for b in pub-4.33.0 pr-amd64 pr-amd64-deb; do
             echo "=== $b"
             echo "ISA: $(readelf -n $b | grep -i 'x86 ISA needed' | xargs)"
-            echo "BUILDID: $(readelf -n $b | grep -i 'Build ID' | xargs)"
-            echo "MAXGLIBC: $(objdump -T $b | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
-            timeout 60 $b --version > o.txt 2>&1; echo "native exit=$? :: $(head -c 200 o.txt | tr '\n' ' ')"
-            for cpu in SandyBridge Nehalem Haswell; do
-              timeout 120 qemu-x86_64 -cpu $cpu $b --version > o.txt 2>&1; echo "$cpu exit=$? :: $(grep -v 'TCG doesn' o.txt | head -c 250 | tr '\n' ' ')"
+            for cpu in SandyBridge Nehalem qemu64 Haswell; do
+              timeout 120 qemu-x86_64 -cpu $cpu ./$b --version > o.txt 2>&1; echo "$cpu exit=$? :: $(grep -v 'TCG doesn' o.txt | head -c 250 | tr '\n' ' ')"
             done
           done
