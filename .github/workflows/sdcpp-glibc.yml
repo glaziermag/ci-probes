@@ -34,7 +34,7 @@ jobs:
         run: |
           set +e
           docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c '
-            apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user-static >/dev/null 2>&1
+            apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user libgomp1 >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user-static libgomp1 >/dev/null 2>&1
             echo "container: $(. /etc/os-release; echo $PRETTY_NAME) $(ldd --version | head -1) variant=[$(apt-config dump | grep -i variant)]"
             Q=$(command -v qemu-x86_64 || command -v qemu-x86_64-static); echo "qemu=$Q $($Q --version | head -1)"
             for b in OLD NEW; do
