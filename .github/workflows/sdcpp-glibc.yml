@@ -1,0 +1,86 @@
+name: sdcpp-glibc
+on:
+  push:
+    branches: [sdcpp-glibc]
+permissions:
+  contents: read
+env:
+  OLD: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1043-3be2378/sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64.zip
+  NEW: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1204-682da3a/sd-master-682da3a-bin-Linux-Ubuntu-26.04-x86_64.zip
+  NEWVK: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1204-682da3a/sd-master-682da3a-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip
+jobs:
+  runcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: fetch release zips
+        run: |
+          set -e
+          for b in OLD NEW NEWVK; do mkdir -p $b; curl -sSL -o $b.zip "${!b}"; unzip -q $b.zip -d $b; done
+          echo "runner: $(lsb_release -ds) $(ldd --version | head -1)"; grep -m1 'model name' /proc/cpuinfo
+      - name: static
+        run: |
+          m() { for f in sd-cli libstable-diffusion.so libggml-base.so libggml-cpu-x64.so libggml-cpu-sandybridge.so; do
+            [ -f "$1/$f" ] || continue
+            v=$(objdump -T "$1/$f" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
+            isa=$(readelf -n "$1/$f" | grep 'x86 ISA needed' | sed 's/.*needed: //')
+            fma=$(objdump -d --no-show-raw-insn "$1/$f" | grep -c -E '\svfn?m(add|sub)[0-9]' || true)
+            echo "$1/$f maxGLIBC=$v isa=[$isa] fma=$fma"; done; }
+          m OLD; m NEW; m NEWVK
+      - name: run on ubuntu-24.04 (twice)
+        run: |
+          for b in OLD NEW NEWVK; do for i in 1 2; do (cd $b; ./sd-cli --help >o 2>e; rc=$?; echo "build=$b try=$i rc=$rc err=$(head -c 220 e | tr '\n' ' ') out=$(head -c 60 o | tr '\n' ' ')"); done; done
+      - name: ubuntu 26.04 container, native and qemu IvyBridge (twice)
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:26.04 bash -c '
+            apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user-static >/dev/null 2>&1
+            echo "container: $(. /etc/os-release; echo $PRETTY_NAME) $(ldd --version | head -1) variant=[$(apt-config dump | grep -i variant)]"
+            Q=$(command -v qemu-x86_64 || command -v qemu-x86_64-static); echo "qemu=$Q $($Q --version | head -1)"
+            for b in OLD NEW; do
+              (cd $b; ./sd-cli --help >o 2>e; rc=$?; echo "native build=$b rc=$rc err=$(head -c 200 e | tr "\n" " ")")
+              for i in 1 2; do (cd $b; $Q -cpu IvyBridge ./sd-cli --help >o 2>e; rc=$?; echo "IvyBridge build=$b try=$i rc=$rc err=$(head -c 200 e | tr "\n" " ") out=$(head -c 60 o | tr "\n" " ")"); done
+            done'
+  build-2404:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: cpu
+            deps: build-essential libssl-dev
+            extra: ""
+          - leg: vulkan
+            deps: build-essential libvulkan-dev glslc spirv-headers libssl-dev
+            extra: -DSD_VULKAN=ON
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: leejet/stable-diffusion.cpp
+          ref: 682da3a5331d58b9b2a42e5374cfef77227441b7
+          submodules: recursive
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 10.15.1
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.deps }}
+      - name: build (same flags as build.yml, runner ubuntu-24.04)
+        run: |
+          mkdir build && cd build
+          cmake .. -DSD_BUILD_SHARED_LIBS=ON ${{ matrix.extra }} -DGGML_NATIVE=OFF -DSD_BUILD_SHARED_GGML_LIB=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+            -DSD_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=TRUE -DCMAKE_REQUIRE_FIND_PACKAGE_OpenSSL=TRUE
+          cmake --build . --config Release
+          if [ "${{ matrix.leg }}" = cpu ]; then cmake --build . --config Release --target dgl-check-builtins; fi
+      - name: measure
+        run: |
+          cd build/bin; echo "gcc: $(gcc --version | head -1)"; ls
+          for f in sd-cli libstable-diffusion.so libggml-base.so libggml-cpu-x64.so libggml-cpu-sandybridge.so; do
+            [ -f "$f" ] || continue
+            v=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
+            isa=$(readelf -n "$f" | grep 'x86 ISA needed' | sed 's/.*needed: //')
+            fma=$(objdump -d --no-show-raw-insn "$f" | grep -c -E '\svfn?m(add|sub)[0-9]' || true)
+            echo "$f maxGLIBC=$v isa=[$isa] fma=$fma"; done
+          ./sd-cli --help | head -3; echo rc=$?
