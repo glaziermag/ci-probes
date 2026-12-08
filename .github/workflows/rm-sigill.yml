@@ -1,0 +1,80 @@
+name: rm-sigill
+on:
+  push:
+    branches: [ratemirrors-sigill]
+  workflow_dispatch:
+env:
+  SHA: 28a84b8b9a038d5b4ea6b6fff931225c6a92aaf6
+  ARGS: --protocol=https --include-countries=DE --max-mirrors-to-output=3 arch
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: westandskif/rate-mirrors
+          ref: ${{ env.SHA }}
+      - name: Install musl (same as release.yml)
+        shell: bash
+        run: |
+          sudo apt update
+          sudo apt install -qy gcc musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Build target (same as release.yml)
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Facts
+        shell: bash
+        run: |
+          set +e +o pipefail
+          B=target/x86_64-unknown-linux-musl/release/rate_mirrors
+          . /etc/os-release
+          echo "FACT ${{ matrix.os }} os=$VERSION_ID image=$ImageOS/$ImageVersion gcc=$(gcc -dumpfullversion) $(gcc -Q --help=target 2>/dev/null | grep -m1 -E '^ +-march=' | tr -s ' ')"
+          echo "FACT ${{ matrix.os }} ymm_insns=$(objdump -d --no-show-raw-insn $B | grep -c '%ymm') size=$(stat -c %s $B)"
+          readelf -p .comment $B | grep -i -m2 gcc | sed "s/^/FACT ${{ matrix.os }} comment /"
+          cp $B rate_mirrors-${{ matrix.os }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: rate_mirrors-${{ matrix.os }}
+  runcheck:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install qemu-user
+        run: sudo apt-get update -q && sudo apt-get install -qy qemu-user
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
+      - name: Fetch release binaries
+        shell: bash
+        run: |
+          set +e +o pipefail
+          for v in v0.34.1 v0.34.2 v0.35.0; do
+            curl -sSfL -o $v.tgz "https://github.com/westandskif/rate-mirrors/releases/download/$v/rate-mirrors-$v-x86_64-unknown-linux-musl.tar.gz"
+            mkdir -p x-$v && tar -xzf $v.tgz -C x-$v
+            cp x-$v/*/rate_mirrors rel-$v
+            echo "FACT rel-$v sha256=$(sha256sum rel-$v | cut -c1-16) ymm_insns=$(objdump -d --no-show-raw-insn rel-$v | grep -c '%ymm') | $(readelf -p .comment rel-$v | grep -i gcc | tr -s ' ' | tr '\n' ';')"
+          done
+      - name: Run under qemu -cpu Westmere (x86-64 + SSE4.2 + AES-NI, no AVX)
+        shell: bash
+        run: |
+          set +e +o pipefail
+          qemu-x86_64 --version | head -1
+          for b in rel-v0.34.1 rel-v0.34.2 rel-v0.35.0 built/rate_mirrors-ubuntu-latest built/rate_mirrors-ubuntu-24.04; do
+            chmod +x $b
+            for i in 1 2; do
+              start=$(date +%s)
+              timeout 300 qemu-x86_64 -cpu Westmere ./$b $ARGS > out.txt 2>&1
+              rc=$?
+              echo "RESULT $b try$i rc=$rc secs=$(( $(date +%s) - start )) | $(grep -m1 -E 'Illegal|signal|qemu:' out.txt) | first-mirror: $(grep -v '^#' out.txt | grep -m1 -E 'https?://' | cut -c1-70)"
+            done
+          done
+          echo "--- control: v0.35.0 natively on the runner CPU (has AVX2)"
+          timeout 300 ./rel-v0.35.0 $ARGS > out.txt 2>&1; echo "RESULT native rel-v0.35.0 rc=$? first-mirror: $(grep -v '^#' out.txt | grep -m1 -E 'https?://' | cut -c1-70)"
