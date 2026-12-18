@@ -1,0 +1,77 @@
+name: ideasy-isa
+# Probe for devonfw/IDEasy#3000: the linux-x64 native image built on ubuntu-latest (Ubuntu 26.04)
+# versus ubuntu-24.04, and the released binaries, under an Ivy Bridge CPU model (no AVX2).
+on:
+  push:
+    branches: [ideasy-isa]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: devonfw/IDEasy
+          ref: 0bbb9ba20a4fdbcf46e65b7611745d0f9ceefde0
+          submodules: recursive
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: 'maven'
+      - name: Build native image (same command as build-natives.yml)
+        shell: bash
+        run: |
+          cd cli
+          mvn -B -ntp -Pnative -DskipTests=true -Drevision=2026.12.002-probe package
+      - name: Build host
+        shell: bash
+        run: |
+          grep PRETTY_NAME /etc/os-release
+          ldd --version | head -1
+          readelf -n cli/target/ideasy | grep -E 'x86 ISA (needed|used)' || echo "no x86 ISA note"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ideasy-${{ matrix.os }}
+          path: cli/target/ideasy
+  check:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install qemu-user
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user
+      - uses: actions/download-artifact@v8
+        with:
+          path: built
+      - name: Download released linux-x64 binaries
+        shell: bash
+        run: |
+          for v in 2026.10.001 2026.11.003 2026.12.001; do
+            mkdir -p rel/$v
+            curl -sSfL -o rel/$v/t.tar.gz "https://github.com/devonfw/IDEasy/releases/download/release%2F$v/ide-cli-$v-linux-x64.tar.gz"
+            tar -xzf rel/$v/t.tar.gz -C rel/$v
+          done
+      - name: Inspect and run (host CPU, then qemu-x86_64 -cpu IvyBridge)
+        shell: bash
+        run: |
+          check() {
+            local name=$1 b=$2 out rc
+            echo "=== $name ($b)"
+            readelf -n "$b" | grep -E 'x86 ISA (needed|used)' || echo "  no x86 ISA note"
+            echo "  max GLIBC symbol version: $(objdump -T "$b" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+            chmod +x "$b"
+            out=$(timeout 120 "$b" -v 2>&1); rc=$?
+            echo "  host CPU: rc=$rc | $(echo "$out" | tail -1)"
+            out=$(timeout 300 qemu-x86_64 -cpu IvyBridge "$b" -v 2>&1); rc=$?
+            echo "  qemu IvyBridge: rc=$rc | $(echo "$out" | tail -1)"
+          }
+          for v in 2026.10.001 2026.11.003 2026.12.001; do check "release $v" "$(find rel/$v -type f -name ideasy | head -1)"; done
+          for d in built/*; do check "$d" "$d/ideasy"; done
