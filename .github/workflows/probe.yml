@@ -35,6 +35,7 @@ jobs:
           python-version: "3.10"
       - run: pip install -r requirements.bootstrap.txt
       - run: |
+          set +e
           sed -i '1925s/^\( *\)write_document_to_file(document)$/\1__import__("time").sleep(1)\n&/' strictdoc/server/routers/main_router.py
           git diff
           for i in 1 2; do
