@@ -16,5 +16,6 @@ for i in $(seq "$n"); do
     fail=$((fail + 1))
   fi
 done
+echo "$RUNNER_OS|$inject|$mutation|$variant|$pass|$n" >> probe-logs/results.txt
 echo "RESULT variant=$variant inject=$inject mutation=$mutation pass=$pass fail=$fail"
 grep -hE '^E  |test_case\.py:[0-9]+: |update_document_config_field [0-9.]+s|update_document_config_field HTTP' probe-logs/$name-*.log | sort | uniq -c | sort -rn | head -14

@@ -1,7 +1,7 @@
-name: sd-title-win
+name: strictdoc title validation test
 on:
   push:
-    branches: [sd-title-win]
+    branches: [sd-title-evidence]
 permissions:
   contents: read
 jobs:
@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
-        mode: [none, ok, both]
+        os: [ubuntu-latest, windows-latest]
+        mode: [none, ok, both, defect]
     env:
       PROBE: ${{ github.workspace }}/probe
     defaults:
@@ -39,9 +39,27 @@ jobs:
         working-directory: strictdoc
       - working-directory: strictdoc
         run: |
-          for v in main issue fix; do bash "$PROBE/run.sh" $v ${{ matrix.mode }} none 3; done
+          for v in main issue fix; do
+            if [ "${{ matrix.mode }}" = defect ]; then
+              bash "$PROBE/run.sh" $v none keep-error 3
+            else
+              bash "$PROBE/run.sh" $v ${{ matrix.mode }} none 3
+            fi
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: logs-${{ matrix.os }}-${{ matrix.mode }}
           path: strictdoc/probe-logs
+  report:
+    needs: probe
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: all
+      - run: python3 probe/report.py | tee -a "$GITHUB_STEP_SUMMARY"
