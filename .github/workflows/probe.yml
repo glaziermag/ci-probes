@@ -1,0 +1,48 @@
+name: sd-title-race
+on:
+  push:
+    branches: [sd-title-race]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.os }} ${{ matrix.mode }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        mode: [none, ok, both, mutation]
+    env:
+      PROBE: ${{ github.workspace }}/probe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: strictdoc-project/strictdoc
+          ref: 5737acae3a1ebd16bcde1fea9b1a78206e487f6c
+          path: strictdoc
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - run: pip install -r requirements.bootstrap.txt
+        working-directory: strictdoc
+      - name: Run the variants
+        shell: bash
+        working-directory: strictdoc
+        run: |
+          if [ "${{ matrix.mode }}" = mutation ]; then
+            bash "$PROBE/run.sh" main none keep-error 2
+            bash "$PROBE/run.sh" fix none keep-error 2
+          else
+            for v in main issue fix; do bash "$PROBE/run.sh" $v ${{ matrix.mode }} none 3; done
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.mode }}
+          path: strictdoc/probe-logs
