@@ -13,6 +13,8 @@ CLIENT = "strictdoc/features/table/assets/table_view_edit.js"
 def edit(path, pairs, start=None, end=None):
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
+    crlf = "\r\n" in text
+    text = text.replace("\r\n", "\n")
     a = text.index(start) if start else 0
     b = text.index(end, a) if end else len(text)
     body = text[a:b]
@@ -20,7 +22,8 @@ def edit(path, pairs, start=None, end=None):
         assert body.count(old) == 1, (path, body.count(old), old)
         body = body.replace(old, new)
     with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(text[:a] + body + text[b:])
+        text = text[:a] + body + text[b:]
+        f.write(text.replace("\n", "\r\n") if crlf else text)
 
 
 ONE_SHOT = '''            assert (
