@@ -1,22 +1,50 @@
-name: sd-title-race
+name: sd-title-fix
 on:
   push:
-    branches: [sd-title-race]
+    branches: [sd-title-fix]
 permissions:
   contents: read
 jobs:
-  probe:
-    name: ${{ matrix.os }} ${{ matrix.mode }}
-    runs-on: ${{ matrix.os }}
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        mode: [none, ok, both, mutation]
+        include:
+          - name: lint
+            cmd: invoke lint
+          - name: unit and integration tests
+            cmd: invoke test
+          - name: end-to-end tests of the table view
+            cmd: invoke test-end2end --long-timeouts --parallelize --headless --test-path screens/table
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: glaziermag/strictdoc
+          ref: 65991376656ba2228995dbe2891d7020be9b5ec1
+          path: strictdoc
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - run: pip install -r requirements.bootstrap.txt
+        working-directory: strictdoc
+      - run: ${{ matrix.cmd }}
+        working-directory: strictdoc
+  windows:
+    name: windows forced delay
+    runs-on: windows-latest
+    timeout-minutes: 40
     env:
       PROBE: ${{ github.workspace }}/probe
+    defaults:
+      run:
+        shell: bash
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -31,18 +59,12 @@ jobs:
           python-version: "3.10"
       - run: pip install -r requirements.bootstrap.txt
         working-directory: strictdoc
-      - name: Run the variants
-        shell: bash
-        working-directory: strictdoc
+      - working-directory: strictdoc
         run: |
-          if [ "${{ matrix.mode }}" = mutation ]; then
-            bash "$PROBE/run.sh" main none keep-error 2
-            bash "$PROBE/run.sh" fix none keep-error 2
-          else
-            for v in main issue fix; do bash "$PROBE/run.sh" $v ${{ matrix.mode }} none 3; done
-          fi
+          uv sync --frozen --active --no-install-project --group check
+          for d in ok both; do for v in main fix; do bash "$PROBE/run.sh" $v $d none 2; done; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: logs-${{ matrix.os }}-${{ matrix.mode }}
+          name: logs-windows
           path: strictdoc/probe-logs
