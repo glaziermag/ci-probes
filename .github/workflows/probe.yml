@@ -1,65 +1,43 @@
-name: strictdoc title validation test
+name: sd-title-cmd
 on:
   push:
-    branches: [sd-title-evidence]
+    branches: [sd-title-cmd]
 permissions:
   contents: read
 jobs:
-  probe:
-    name: ${{ matrix.os }} ${{ matrix.mode }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  cmd:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-        mode: [none, ok, both, defect]
-    env:
-      PROBE: ${{ github.workspace }}/probe
+        include:
+          - name: main
+            repo: strictdoc-project/strictdoc
+            ref: 5737acae3a1ebd16bcde1fea9b1a78206e487f6c
+          - name: pr
+            repo: glaziermag/strictdoc
+            ref: 65991376656ba2228995dbe2891d7020be9b5ec1
     defaults:
       run:
         shell: bash
+        working-directory: strictdoc
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: strictdoc-project/strictdoc
-          ref: 5737acae3a1ebd16bcde1fea9b1a78206e487f6c
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
           path: strictdoc
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
       - run: pip install -r requirements.bootstrap.txt
-        working-directory: strictdoc
-      - if: runner.os == 'Windows'
-        run: uv sync --frozen --active --no-install-project --group check
-        working-directory: strictdoc
-      - working-directory: strictdoc
-        run: |
-          for v in main issue fix; do
-            if [ "${{ matrix.mode }}" = defect ]; then
-              bash "$PROBE/run.sh" $v none keep-error 3
-            else
-              bash "$PROBE/run.sh" $v ${{ matrix.mode }} none 3
-            fi
+      - run: |
+          sed -i '1925s/^\( *\)write_document_to_file(document)$/\1__import__("time").sleep(1)\n&/' strictdoc/server/routers/main_router.py
+          git diff
+          for i in 1 2; do
+            invoke test-end2end --headless --focus edit_table_document_title_validation > out.txt 2>&1; echo "exit code $?"
+            grep -E '^E  |selected|[0-9]+ (passed|failed)' out.txt
           done
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: logs-${{ matrix.os }}-${{ matrix.mode }}
-          path: strictdoc/probe-logs
-  report:
-    needs: probe
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          path: all
-      - run: python3 probe/report.py | tee -a "$GITHUB_STEP_SUMMARY"
