@@ -1,0 +1,25 @@
+name: nl-port-id-cmd
+on:
+  push:
+    branches: [nl-port-id-cmd]
+permissions:
+  contents: read
+jobs:
+  cmd:
+    name: documented commands (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-latest]
+    steps:
+      - uses: jiro4989/setup-nim-action@v2
+        with: {nim-version: "2.2.14", repo-token: "${{ github.token }}"}
+      - run: nimble install -y chronos 2>&1 | tail -3; nimble list -i 2>/dev/null | grep -A2 -i chronos; . /etc/os-release; echo "$PRETTY_NAME"; sudo awk 'NR==1 || ($2==0 && $3==1)' /proc/net/netlink
+      - name: the commands in the PR text
+        run: |
+          printf 'import chronos/transports/osnet\necho getInterfaces().len\n' > probe.nim
+          nim c --hints:off probe.nim
+          docker run --rm --network host -v "$PWD:/w:ro" debian:trixie-slim /w/probe
+          docker run --rm --network host --init -v "$PWD:/w:ro" debian:trixie-slim /w/probe
