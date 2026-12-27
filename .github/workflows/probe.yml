@@ -7,31 +7,6 @@ permissions:
 env:
   CHRONOS: 4df99a511ad12ee90fe758004c22d9e6fac83e60
 jobs:
-  bind:
-    name: plain bind, no Nim
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - run: |
-          echo "NETLINK_ROUTE sockets on the runner (column 3 is the port ID)"
-          sudo awk 'NR==1 || $2==0' /proc/net/netlink
-          ps -o pid,comm -p 1
-          cat > b.py <<'PY'
-          import os, socket
-          def b(p):
-              s = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 0)
-              try:
-                  s.bind((p, 0)); return "ok, port ID %d" % s.getsockname()[0]
-              except OSError as e:
-                  return "%s" % e
-              finally:
-                  s.close()
-          print("pid=%d | bind(pid): %s | bind(0): %s" % (os.getpid(), b(os.getpid()), b(0)))
-          PY
-          printf '%-32s' runner; python3 b.py
-          for o in "--network host" "--network host --init" "--network host --pid host" "--network bridge"; do
-            printf '%-32s' "$o"; docker run --rm $o -v "$PWD:/w:ro" python:3-slim python3 /w/b.py 2>/dev/null
-          done
   chronos:
     name: chronos (${{ matrix.cpu }})
     runs-on: ubuntu-24.04
@@ -56,8 +31,9 @@ jobs:
           patch -p1 -d fix < p/probe/test.patch
           patch -p1 -d fix < p/probe/fix.patch
           F="--hints:off"; [ "${{ matrix.cpu }}" = i386 ] && F="$F --cpu:i386 --passC:-m32 --passL:-m32"
+          (cd base && nimble install -y --depsOnly > deps.txt 2>&1 || { tail -20 deps.txt; exit 1; })
           for d in base fix; do
-            ( cd $d; nimble install -y --depsOnly > deps.txt 2>&1 || tail -20 deps.txt
+            ( cd $d
               cp ../p/probe/probe.nim . ; nim c $F --path:. -o:../probe_$d probe.nim
               nim c $F --styleCheck:usages --styleCheck:error -o:../testnet_$d tests/testnet.nim ) &
           done; wait
