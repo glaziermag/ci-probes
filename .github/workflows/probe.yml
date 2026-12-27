@@ -1,0 +1,113 @@
+name: nl-port-id
+on:
+  push:
+    branches: [nl-port-id]
+permissions:
+  contents: read
+env:
+  CHRONOS: 4df99a511ad12ee90fe758004c22d9e6fac83e60
+  LIBP2P: f86cca93633f1a7b92c22d63017bb03438642cf0
+  NIM_REF: v2.2.14
+  NIMBLE_COMMIT: aa8e6ea09ecac774b6fad42552569ce07bef37ec
+jobs:
+  repro:
+    name: container repro (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with: {path: p, persist-credentials: false}
+      - uses: actions/checkout@v6
+        with: {repository: status-im/nim-chronos, ref: "${{ env.CHRONOS }}", path: base, persist-credentials: false}
+      - uses: actions/checkout@v6
+        with: {repository: status-im/nim-chronos, ref: "${{ env.CHRONOS }}", path: fix, persist-credentials: false}
+      - uses: iftech/action-install-nim@v0.4
+        with: {os: linux, cpu: amd64, shell: bash, nim_ref: "${{ env.NIM_REF }}", nimble_ref: "${{ env.NIMBLE_COMMIT }}"}
+      - run: |
+          patch -p1 -d fix < p/probe/fix.patch
+          for d in base fix; do
+            (cd $d && nimble install -y --depsOnly >/dev/null 2>&1; cp ../p/probe/probe.nim . && nim c --hints:off --path:. -o:../probe_$d probe.nim)
+          done
+      - name: NETLINK_ROUTE sockets on the runner (column Pid is the port ID)
+        run: |
+          sudo awk 'NR==1 || $2==0' /proc/net/netlink
+          ps -o pid,comm -p 1
+      - name: run it
+        run: |
+          for d in base fix; do
+            echo "=== chronos $d"
+            printf 'on the runner                  '; ./probe_$d
+            for o in "--network host" "--network host --init" "--network host --pid host" "--network bridge"; do
+              printf '%-30s ' "docker $o"
+              docker run --rm $o -v "$PWD:/w:ro" debian:trixie-slim /w/probe_$d
+            done
+          done
+  testnet:
+    name: tests/testnet.nim (${{ matrix.cpu }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [amd64, i386]
+    steps:
+      - uses: actions/checkout@v6
+        with: {path: p, persist-credentials: false}
+      - uses: actions/checkout@v6
+        with: {repository: status-im/nim-chronos, ref: "${{ env.CHRONOS }}", path: c, persist-credentials: false}
+      - uses: iftech/action-install-nim@v0.4
+        with: {os: linux, cpu: amd64, shell: bash, nim_ref: "${{ env.NIM_REF }}", nimble_ref: "${{ env.NIMBLE_COMMIT }}"}
+      - if: matrix.cpu == 'i386'
+        run: sudo apt-get update -q && sudo apt-get install -yq g++-multilib
+      - working-directory: c
+        run: |
+          nimble install -y --depsOnly >/dev/null 2>&1 || nimble install -y --depsOnly
+          patch -p1 < ../p/probe/test.patch
+          F="--hints:off"; [ "${{ matrix.cpu }}" = i386 ] && F="$F --cpu:i386 --passC:-m32 --passL:-m32"
+          set +e
+          echo "=== new test, old code"; nim c -r $F -o:t_old tests/testnet.nim > old.txt 2>&1; echo "exit $?"; grep -nE "FAILED|Check failed|getInterfaces|Summary|Error|\.len|ifIndex" old.txt | head -20
+          patch -p1 < ../p/probe/fix.patch
+          echo "=== new test, fixed code"; nim c -r $F -o:t_new tests/testnet.nim > new.txt 2>&1; echo "exit $?"; grep -nE "FAILED|Check failed|getInterfaces|Summary|Error" new.txt | head -20; tail -4 new.txt
+          file t_new | cut -c1-90
+  libp2p:
+    name: nim-libp2p mDNS tests (${{ matrix.cpu }}, chronos ${{ matrix.chronos }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [i386, amd64]
+        chronos: [base, fix]
+    steps:
+      - uses: actions/checkout@v6
+        with: {repository: iftech/nim-libp2p, ref: "${{ env.LIBP2P }}", submodules: true, persist-credentials: false}
+      - uses: actions/checkout@v6
+        with: {path: p, persist-credentials: false}
+      - uses: iftech/action-install-nim@v0.4
+        with: {os: linux, cpu: amd64, shell: bash, nim_ref: "${{ env.NIM_REF }}", nimble_ref: "${{ env.NIMBLE_COMMIT }}"}
+      - if: matrix.cpu == 'i386'
+        run: sudo apt-get update -q && sudo apt-get install -yq g++-multilib
+      - run: make NIM_VERSION="${NIM_REF#v}" setup
+      - if: matrix.chronos == 'fix'
+        run: |
+          find . -path '*pkgs2/chronos-*/chronos/transports/osnet.nim' | while read f; do
+            d=${f%/chronos/transports/osnet.nim}; echo "patching $d"; patch -p1 -d "$d" < p/probe/fix.patch
+          done
+      - run: |
+          F=""; [ "${{ matrix.cpu }}" = i386 ] && F="--os:linux --cpu:i386 --passC:-m32 --passL:-m32"
+          nim c --skipUserCfg $F -d:chronicles_log_level=INFO -d:path=discovery/test_mdns tests/test_all.nim > build.txt 2>&1 || { tail -40 build.txt; exit 1; }
+          file tests/test_all | cut -c1-100
+      - name: as in the daily job (PID 1, host network)
+        if: always()
+        run: |
+          P=linux/amd64; [ "${{ matrix.cpu }}" = i386 ] && P=linux/386
+          docker run --rm --platform $P --network host --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$PWD,target=$PWD,readonly" --workdir "$PWD" \
+            debian:trixie-slim ./tests/test_all --output-level=VERBOSE --console
+      - name: same, with --init (not PID 1)
+        if: always()
+        run: |
+          P=linux/amd64; [ "${{ matrix.cpu }}" = i386 ] && P=linux/386
+          docker run --rm --init --platform $P --network host --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$PWD,target=$PWD,readonly" --workdir "$PWD" \
+            debian:trixie-slim ./tests/test_all --output-level=VERBOSE --console

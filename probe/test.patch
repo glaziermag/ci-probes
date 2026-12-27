@@ -1,0 +1,33 @@
+diff --git a/tests/testnet.nim b/tests/testnet.nim
+index 152afad..09f04ce 100644
+--- a/tests/testnet.nim
++++ b/tests/testnet.nim
+@@ -6,6 +6,7 @@
+ #  Apache License, version 2.0, (LICENSE-APACHEv2)
+ #              MIT license (LICENSE-MIT)
+ import unittest2
++import ../chronos/osdefs
+ import ../chronos/transports/[osnet, ipnet]
+ 
+ {.used.}
+@@ -667,6 +668,20 @@ suite "Network utilities test suite":
+       route.dest.isUnspecified() == false
+       route.ifIndex != 0
+ 
++  when defined(linux):
++    test "getInterfaces() and getBestRoute() with PID in use as netlink port ID":
++      var address: Sockaddr_nl
++      address.family = cushort(AF_NETLINK)
++      address.pid = uint32(osdefs.getpid())
++      let fd = osdefs.socket(AF_NETLINK, osdefs.SOCK_DGRAM, NETLINK_ROUTE)
++      require fd != InvalidSocketHandle
++      defer: discard osdefs.close(fd)
++      require osdefs.bindSocket(fd, cast[ptr SockAddr](addr address),
++                                SockLen(sizeof(Sockaddr_nl))) == 0
++      check:
++        len(getInterfaces()) > 0
++        getBestRoute(initTAddress("8.8.8.8:0")).ifIndex != 0
++
+   test "TransportAddress arithmetic operations test (add)":
+     block:
+       var ip4 = initTAddress("192.168.1.0:1024")
