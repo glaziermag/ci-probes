@@ -1,0 +1,17 @@
+name: pj-exact
+on:
+  push:
+    branches: [pj-exact]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix: {node: [22, 24]}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "${{ matrix.node }}"}
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq qemu-user >/dev/null
+      - run: bash ./exact.sh
