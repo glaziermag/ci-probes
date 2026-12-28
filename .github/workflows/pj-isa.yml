@@ -1,0 +1,69 @@
+name: pj-isa
+on:
+  push:
+    branches: [pj-isa]
+permissions:
+  contents: read
+jobs:
+  published:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: 22}
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq qemu-user binutils >/dev/null && qemu-x86_64 --version | head -1 && grep -m1 'model name' /proc/cpuinfo
+      - name: published packages
+        run: |
+          for v in 20.2.0 20.2.1 20.3.0; do
+            ( mkdir -p $RUNNER_TEMP/p-$v && cd $RUNNER_TEMP/p-$v && npm init -y >/dev/null && npm i --silent @pact-foundation/pact-core@$v >/dev/null 2>&1; ls node_modules/@pact-foundation ) &
+          done; wait
+          for v in 20.2.0 20.2.1 20.3.0; do bash ./measure.sh published-$v $(find $RUNNER_TEMP/p-$v/node_modules/@pact-foundation/pact-core-linux-x64-glibc -name 'node.napi.node'); done
+          for v in 20.2.0 20.2.1 20.3.0; do bash ./oldcpu.sh published-$v $RUNNER_TEMP/p-$v & done; wait
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: master-on-latest, os: ubuntu-latest, patch: none}
+          - {id: master-on-2404, os: ubuntu-24.04, patch: none}
+          - {id: march-on-latest, os: ubuntu-latest, patch: march}
+    name: build ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: {repository: pact-foundation/pact-js-core, ref: e9813425f9236520a14e1ed5814a5a3c8864a6b3, path: src}
+      - uses: actions/setup-node@v5
+        with: {node-version: 22}
+      - name: compiler
+        run: |
+          . /etc/os-release; echo "IMAGE $ImageOS $ImageVersion $PRETTY_NAME"
+          echo "VARIANT $(apt-config dump | grep -i variant || echo none)"
+          g++ --version | head -1; echo "DEFAULT $(g++ -Q --help=target | grep -E '^ +-march=')"
+      - if: matrix.patch == 'march'
+        run: cd src && patch -p1 < ../march.patch && git diff --stat
+      - name: the release build step
+        run: cd src && ./script/ci/prebuild.sh > ../build.log 2>&1 || { tail -60 ../build.log; exit 1; }
+      - run: |
+          grep -oE '\-march=[a-z0-9-]+' build.log | sort | uniq -c || true
+          mkdir -p out && tar -xzf src/prebuilds/linux-x64.tar.gz -C out && find out -type f
+          bash ./measure.sh ${{ matrix.id }} $(find out -name 'node.napi.node')
+      - uses: actions/upload-artifact@v5
+        with: {name: "${{ matrix.id }}", path: out}
+  old-cpu:
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: {path: built}
+      - uses: actions/setup-node@v5
+        with: {node-version: 22}
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq qemu-user >/dev/null && qemu-x86_64 --version | head -1
+      - name: run each build on this CPU and on emulated ones
+        run: |
+          mkdir base && cd base && npm init -y >/dev/null && npm i --silent @pact-foundation/pact-core@20.3.0 >/dev/null 2>&1; cd ..
+          for id in master-on-latest master-on-2404 march-on-latest; do
+            cp -r base run-$id; d=$(dirname $(find run-$id/node_modules/@pact-foundation/pact-core-linux-x64-glibc -name node.napi.node)); s=$(dirname $(find built/$id -name node.napi.node)); cp $s/* $d/; cmp $s/node.napi.node $d/node.napi.node && bash ./oldcpu.sh $id run-$id &
+          done; wait
