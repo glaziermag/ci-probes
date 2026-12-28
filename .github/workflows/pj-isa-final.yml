@@ -1,0 +1,62 @@
+name: pj-isa-final
+on:
+  push:
+    branches: [pj-isa-final]
+permissions:
+  contents: read
+env:
+  FIX: f62c1d6d1f6ba733cc0ca9822c2b80be33217334
+  BASE: e9813425f9236520a14e1ed5814a5a3c8864a6b3
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: fix-on-latest, os: ubuntu-latest, flag: keep, expect: pass}
+          - {id: fix-on-2404, os: ubuntu-24.04, flag: keep, expect: pass}
+          - {id: check-without-flag, os: ubuntu-latest, flag: drop, expect: fail}
+    name: ${{ matrix.id }} (expect ${{ matrix.expect }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: {repository: glaziermag/pact-js-core, ref: "${{ env.FIX }}", path: src, fetch-depth: 3}
+      - uses: actions/setup-node@v5
+        with: {node-version: 22}
+      - run: echo "IMAGE $ImageOS $ImageVersion DEFAULT $(g++ -Q --help=target | grep -E '^ +-march=' | tr -s ' \t' ' ')"
+      - if: matrix.flag == 'drop'
+        run: cd src && git checkout "$BASE" -- binding.gyp && git diff --cached --stat
+      - name: prebuild.sh
+        run: |
+          cd src; set +e; ./script/ci/prebuild.sh > ../build.log 2>&1; rc=$?; set -e
+          echo "PREBUILD ${{ matrix.id }} rc=$rc"; grep -aE 'AVX' ../build.log || true; ls -l prebuilds/*.tar.gz || true
+          if [ "${{ matrix.expect }}" = pass ]; then [ $rc -eq 0 ]; else [ $rc -ne 0 ] && [ ! -e prebuilds/linux-x64.tar.gz ]; fi
+      - if: matrix.expect == 'pass'
+        run: mkdir out && tar -xzf src/prebuilds/linux-x64.tar.gz -C out && bash ./measure.sh ${{ matrix.id }} $(find out -name 'node.napi.node') && sha256sum $(find out -type f)
+      - if: matrix.expect == 'pass'
+        uses: actions/upload-artifact@v5
+        with: {name: "${{ matrix.id }}", path: out}
+  old-cpu:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: {path: built}
+      - uses: actions/setup-node@v5
+        with: {node-version: 22}
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq qemu-user >/dev/null && qemu-x86_64 --version | head -1
+      - run: |
+          mkdir base && cd base && npm init -y >/dev/null && npm i --silent @pact-foundation/pact-core@20.3.0 >/dev/null 2>&1; cd ..
+          for id in fix-on-latest fix-on-2404 released; do
+            cp -r base run-$id; d=$(dirname $(find run-$id/node_modules/@pact-foundation/pact-core-linux-x64-glibc -name node.napi.node))
+            if [ $id != released ]; then s=$(dirname $(find built/$id -name node.napi.node)); cp $s/* $d/; cmp $s/node.napi.node $d/node.napi.node; fi
+            bash ./oldcpu.sh $id run-$id &
+          done; wait
+  musl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          for v in 20.2.0 20.3.0; do mkdir m-$v; (cd m-$v && npm pack --silent @pact-foundation/pact-core-linux-x64-musl@$v >/dev/null && tar -xzf *.tgz); bash ./measure.sh musl-$v $(find m-$v -name '*.node'); done
