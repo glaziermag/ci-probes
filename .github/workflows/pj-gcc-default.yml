@@ -1,0 +1,16 @@
+name: pj-gcc-default
+on:
+  push:
+    branches: [pj-gcc-default]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: g++ default on ubuntu-latest and in a plain ubuntu:26.04
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: ubuntu-latest runner image
+        run: bash ./gcc-default.sh "runner image"
+      - name: plain ubuntu:26.04 container
+        run: docker run --rm -v "$PWD:/w:ro" ubuntu:26.04 bash -c 'apt-get update -q >/dev/null && apt-get install -yq g++ >/dev/null 2>&1; bash /w/gcc-default.sh "plain ubuntu:26.04"'
