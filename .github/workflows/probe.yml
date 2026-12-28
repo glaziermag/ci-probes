@@ -53,5 +53,5 @@ jobs:
           set +e
           for d in base fix; do
             echo "=== chronos $d"; ./testnet_$d --output-level=VERBOSE --console > $d.txt 2>&1; echo "exit $?"
-            grep -aE "FAILED|Check failed|PID in use|getInterfaces|getBestRoute|Summary|tests run" $d.txt | head -20; tail -2 $d.txt
+            grep -aE "FAILED|Check failed|PID taken|getInterfaces|getBestRoute|Summary|tests run" $d.txt | head -20; tail -2 $d.txt
           done

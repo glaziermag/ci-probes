@@ -1,5 +1,5 @@
 diff --git a/tests/testnet.nim b/tests/testnet.nim
-index 152afad..03fbe9e 100644
+index 152afad..bf1daf0 100644
 --- a/tests/testnet.nim
 +++ b/tests/testnet.nim
 @@ -7,6 +7,8 @@
@@ -16,7 +16,7 @@ index 152afad..03fbe9e 100644
        route.ifIndex != 0
  
 +  when defined(linux):
-+    test "getInterfaces() and getBestRoute() with PID in use as netlink port ID":
++    test "getInterfaces() and getBestRoute() with PID taken as netlink port ID":
 +      var address = Sockaddr_nl(
 +        family: cushort(AF_NETLINK), pid: uint32(osdefs.getpid()))
 +      let sock = osdefs.socket(AF_NETLINK, osdefs.SOCK_DGRAM, NETLINK_ROUTE)
