@@ -1,0 +1,37 @@
+name: floci-core core-check leaves no files
+on:
+  push:
+    branches: [fc-wal-cleanup]
+permissions:
+  contents: read
+jobs:
+  jvm:
+    name: "${{ matrix.name }}, mvnw verify"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: main, repo: floci-io/floci-core, ref: 0743854b985fec41da388587d38eda7002445810, left: 1}
+          - {name: the change, repo: glaziermag/floci-core, ref: 7a378157b22be0e246b386d73eb0b97dbc414a8c, left: 0}
+    steps:
+      - uses: actions/checkout@v7
+        with: {repository: "${{ matrix.repo }}", ref: "${{ matrix.ref }}"}
+      - uses: actions/setup-java@v6
+        with: {java-version: '25', distribution: temurin, cache: maven}
+      - run: ls -d /tmp/floci-core-wal* 2>/dev/null || echo "none before the tests"
+      - run: ./mvnw -B -ntp verify
+      - name: "${{ matrix.left }} directories left in /tmp"
+        run: |
+          ls -lR /tmp/floci-core-wal* 2>/dev/null || true
+          n=$(find /tmp -maxdepth 1 -name 'floci-core-wal*' | wc -l); echo "left: $n"; test "$n" -eq ${{ matrix.left }}
+  checkstyle:
+    name: "the change, mvnw checkstyle:check"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: {repository: glaziermag/floci-core, ref: 7a378157b22be0e246b386d73eb0b97dbc414a8c}
+      - uses: actions/setup-java@v6
+        with: {java-version: '25', distribution: temurin, cache: maven}
+      - run: ./mvnw -B -ntp -N checkstyle:check
