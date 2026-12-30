@@ -1,0 +1,53 @@
+name: docs build with sphinx-notes/pages
+on:
+  push:
+    branches: [pc-docs-pins]
+permissions:
+  contents: read
+env:
+  SOURCE: 07b2bdd4b14c4f84809fef5afacb7414d4a28358
+jobs:
+  docs:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: main, name: "main as it is", python: "3.12", expect: failure}
+          - {id: old, name: "docutils 0.22, the last pins that worked", python: "3.12", docutils: "0.22", expect: success}
+          - {id: theme, name: "only sphinx-rtd-theme 3.1.1", python: "3.12", theme: "3.1.1", expect: failure}
+          - {id: py312, name: "sphinx-rtd-theme 3.1.1 and Sphinx 9.2.0 on Python 3.12", python: "3.12", theme: "3.1.1", sphinx: "9.2.0", expect: failure}
+          - {id: new, name: "sphinx-rtd-theme 3.1.1 and Sphinx 9.2.0 on Python 3.13", python: "3.13", theme: "3.1.1", sphinx: "9.2.0", expect: success}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: python-constraint/python-constraint
+          ref: ${{ env.SOURCE }}
+      - name: Set the pins
+        run: |
+          pin() { if [ -n "$2" ]; then sed -i "s/^$1==[^ ]*/$1==$2/" docs/requirements.txt; fi; }
+          pin docutils "${{ matrix.docutils }}"
+          pin sphinx-rtd-theme "${{ matrix.theme }}"
+          pin sphinx "${{ matrix.sphinx }}"
+          git diff --stat
+          grep -nE '^(docutils|sphinx|sphinx-rtd-theme)==' docs/requirements.txt
+      - id: docs
+        uses: sphinx-notes/pages@v3
+        continue-on-error: true
+        with:
+          python_version: ${{ matrix.python }}
+          checkout: false
+          publish: false
+      - name: Expected ${{ matrix.expect }}
+        run: |
+          echo "outcome: ${{ steps.docs.outcome }}"
+          test "${{ steps.docs.outcome }}" = "${{ matrix.expect }}"
+      - name: Versions that built the pages
+        if: matrix.expect == 'success'
+        run: pip list 2>/dev/null | grep -iE '^(docutils|sphinx|sphinx.rtd.theme|python-constraint2?) '
+      - uses: actions/upload-artifact@v7
+        if: matrix.expect == 'success'
+        with:
+          name: html-${{ matrix.id }}
+          path: ${{ steps.docs.outputs.artifact }}
