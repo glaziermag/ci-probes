@@ -1,0 +1,27 @@
+name: python-constraint pull request checks on the change
+on:
+  push:
+    branches: [pc-docs-tests]
+permissions:
+  contents: read
+jobs:
+  nox:
+    name: nox -s ${{ matrix.session }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {session: lint, python: "3.15"}
+          - {session: tests-3.11, python: "3.11"}
+          - {session: tests-3.12, python: "3.12"}
+          - {session: tests-3.13, python: "3.13"}
+          - {session: tests-3.14, python: "3.14"}
+          - {session: tests-3.15, python: "3.15"}
+    steps:
+      - uses: actions/checkout@v7
+        with: {repository: glaziermag/python-constraint, ref: ce98d386bd2b02d43a9973af86648e1a26789e63}
+      - uses: actions/setup-python@v7
+        with: {python-version: "${{ matrix.python }}"}
+      - run: python -m pip install nox
+      - run: nox -s "${{ matrix.session }}" -- ${{ runner.os }}
