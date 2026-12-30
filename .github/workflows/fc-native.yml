@@ -1,0 +1,20 @@
+name: floci-core native test leaves no files
+on:
+  push:
+    branches: [fc-wal-native]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: "the change, native test"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: {repository: glaziermag/floci-core, ref: 7a378157b22be0e246b386d73eb0b97dbc414a8c}
+      - uses: graalvm/setup-graalvm@v1
+        with: {java-version: '25', distribution: mandrel}
+      - run: ./mvnw -B -ntp verify -Pnative -pl integration-tests -am -Dtest=CoreCheckTest -Dsurefire.failIfNoSpecifiedTests=false
+      - name: No directory left in /tmp
+        run: |
+          n=$(find /tmp -maxdepth 1 -name 'floci-core-wal*' | wc -l); echo "left: $n"; test "$n" -eq 0
